@@ -1,0 +1,1 @@
+{"schema_version":1,"request_id":"66bbf3d9-f4de-4566-aeca-5c6125790fa4","recipient_user_id":"f59e5f88-8dc0-4bfc-b323-d45e69d9d816","source":"events","type":"nearby_ping","occurred_at":"2026-12-17T15:00:00Z","title":"Пинг рядом","body":"Встреча начинается неподалёку","payload":{"event_id":"29396560-6b69-40e5-86b4-48b3828a3712","ping_id":"4b9f400a-28d9-4efe-aab4-1605a7a3d6c1"}}
