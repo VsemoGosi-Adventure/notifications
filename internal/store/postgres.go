@@ -85,6 +85,11 @@ func (s Store) Insert(ctx context.Context, c notification.Command, h [32]byte) (
 	} else if e != nil {
 		return n, result, e
 	}
+	if result == Inserted {
+		if _, e = tx.Exec(ctx, "INSERT INTO notify.dispatch_jobs(notification_id) VALUES($1)", n.ID); e != nil {
+			return n, result, e
+		}
+	}
 	e = tx.Commit(ctx)
 	return
 }

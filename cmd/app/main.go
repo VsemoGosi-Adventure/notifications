@@ -15,6 +15,7 @@ import (
 	"github.com/VsemoGosi-Adventure/notifications/internal/config"
 	"github.com/VsemoGosi-Adventure/notifications/internal/consumer"
 	"github.com/VsemoGosi-Adventure/notifications/internal/httpapi"
+	"github.com/VsemoGosi-Adventure/notifications/internal/push"
 	"github.com/VsemoGosi-Adventure/notifications/internal/realtime"
 	"github.com/VsemoGosi-Adventure/notifications/internal/store"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -47,8 +48,12 @@ func run(log *slog.Logger) error {
 	defer hub.Close()
 	reader := kafka.NewReader(kafka.ReaderConfig{Brokers: cfg.Brokers, GroupID: cfg.Group, Topic: cfg.Topic, StartOffset: kafka.FirstOffset, MinBytes: 1, MaxBytes: 1 << 20, MaxWait: time.Second})
 	defer reader.Close()
-	worker := consumer.Worker{Reader: reader, Store: s, Hub: hub, Log: log}
-	api := httpapi.API{Store: s, Hub: hub, Log: log}
+	worker := consumer.Worker{Reader: reader, Store: s, Log: log}
+	devices := push.Repository{Pool: pool}
+	dispatch := push.Worker{Repo: devices, Hub: hub, Enabled: cfg.PushMode == "expo", Log: log,
+		Expo: push.Expo{BaseURL: cfg.ExpoURL, AccessToken: cfg.ExpoToken}}
+
+	api := httpapi.API{Store: s, Hub: hub, Log: log, Devices: devices}
 	server := http.Server{Handler: api.Routes(), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 12 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16 << 10}
 	listener, e := net.Listen("tcp", cfg.Address)
 	if e != nil {
@@ -58,6 +63,8 @@ func run(log *slog.Logger) error {
 	defer cancel()
 	worked := make(chan struct{})
 	go func() { defer close(worked); worker.Run(workerCtx) }()
+	pushed := make(chan struct{})
+	go func() { defer close(pushed); dispatch.Run(workerCtx) }()
 	failed := make(chan error, 1)
 	go func() { failed <- server.Serve(listener) }()
 	log.Info("notifications ready", "addr", listener.Addr().String())
@@ -73,6 +80,7 @@ func run(log *slog.Logger) error {
 		server.Close()
 	}
 	<-worked
+	<-pushed
 	if errors.Is(e, http.ErrServerClosed) {
 		return nil
 	}

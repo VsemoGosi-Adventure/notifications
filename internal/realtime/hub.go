@@ -13,7 +13,7 @@ import (
 )
 
 type client struct {
-	conn *websocket.Conn
+	stop func()
 	out  chan []byte
 }
 type Hub struct {
@@ -60,7 +60,7 @@ func (h *Hub) removeLocked(user uuid.UUID, c *client) {
 	if len(h.clients[user]) == 0 {
 		delete(h.clients, user)
 	}
-	c.conn.Close()
+	c.stop()
 }
 func (h *Hub) Close() {
 	h.mu.Lock()
@@ -82,7 +82,7 @@ func (h *Hub) Serve(w http.ResponseWriter, r *http.Request, u uuid.UUID) {
 	if e != nil {
 		return
 	}
-	c := &client{conn: conn, out: make(chan []byte, 16)}
+	c := &client{stop: func() { _ = conn.Close() }, out: make(chan []byte, 16)}
 	h.mu.Lock()
 	if h.closed {
 		h.mu.Unlock()

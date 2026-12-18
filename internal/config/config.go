@@ -38,8 +38,8 @@ func Load() (Config, error) {
 	if c.DSN == "" || len(c.Brokers) == 0 || c.Topic == "" || c.Group == "" || c.Address == "" {
 		return c, errors.New("database URL, broker list, topic, group and HTTP address required")
 	}
-	if c.PushMode != "disabled" {
-		return c, errors.New("NOTIFY_PUSH_MODE must be disabled in stage A")
+	if c.PushMode != "disabled" && c.PushMode != "expo" {
+		return c, errors.New("NOTIFY_PUSH_MODE must be disabled or expo")
 	}
 	return c, nil
 }

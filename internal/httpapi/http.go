@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/VsemoGosi-Adventure/notifications/internal/push"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/url"
@@ -25,10 +27,15 @@ type Inbox interface {
 type Socket interface {
 	Serve(http.ResponseWriter, *http.Request, uuid.UUID)
 }
+type Devices interface {
+	Register(context.Context, uuid.UUID, uuid.UUID, string, string) error
+	Revoke(context.Context, uuid.UUID, uuid.UUID) error
+}
 type API struct {
-	Store Inbox
-	Hub   Socket
-	Log   *slog.Logger
+	Devices Devices
+	Store   Inbox
+	Hub     Socket
+	Log     *slog.Logger
 }
 
 func out(w http.ResponseWriter, status int, v any) {
@@ -110,6 +117,10 @@ func (a API) Routes() *http.ServeMux {
 		out(w, 200, n)
 	}))
 	m.HandleFunc("GET "+Base+"/ws", auth(a.Hub.Serve))
+	if a.Devices != nil {
+		m.HandleFunc("PUT "+Base+"/devices/{installation_id}", auth(a.register))
+		m.HandleFunc("DELETE "+Base+"/devices/{installation_id}", auth(a.revoke))
+	}
 	return m
 }
 func (a API) list(w http.ResponseWriter, r *http.Request, u uuid.UUID) {
@@ -155,4 +166,49 @@ func (a API) list(w http.ResponseWriter, r *http.Request, u uuid.UUID) {
 		n = []notification.Item{}
 	}
 	out(w, 200, map[string]any{"items": n, "next_cursor": c})
+}
+
+func (a API) register(w http.ResponseWriter, r *http.Request, u uuid.UUID) {
+	id, e := notification.ParseUUID(r.PathValue("installation_id"))
+	if e != nil {
+		bad(w, 400, "invalid_request", "Invalid installation ID")
+		return
+	}
+	var v struct {
+		Platform string `json:"platform"`
+		Token    string `json:"expo_push_token"`
+	}
+	d := json.NewDecoder(http.MaxBytesReader(w, r.Body, 2048))
+	d.DisallowUnknownFields()
+	if e = d.Decode(&v); e != nil || !errors.Is(d.Decode(new(any)), io.EOF) {
+		bad(w, 400, "invalid_request", "Invalid device")
+		return
+	}
+	ctx, done := limited(r)
+	defer done()
+	e = a.Devices.Register(ctx, u, id, v.Platform, v.Token)
+	switch {
+	case e == nil:
+		w.WriteHeader(204)
+	case errors.Is(e, push.InvalidDevice):
+		bad(w, 400, "invalid_request", "Invalid device")
+	case errors.Is(e, push.TokenConflict):
+		bad(w, 409, "push_token_already_registered", "Push token already registered")
+	default:
+		a.serveErr(w, e)
+	}
+}
+func (a API) revoke(w http.ResponseWriter, r *http.Request, u uuid.UUID) {
+	id, e := notification.ParseUUID(r.PathValue("installation_id"))
+	if e != nil || r.ContentLength != 0 {
+		bad(w, 400, "invalid_request", "Invalid installation ID or body")
+		return
+	}
+	ctx, done := limited(r)
+	defer done()
+	if e = a.Devices.Revoke(ctx, u, id); e != nil {
+		a.serveErr(w, e)
+		return
+	}
+	w.WriteHeader(204)
 }

@@ -130,5 +130,9 @@ func Decode(raw, key []byte) (Command, [32]byte, error) {
 	if e != nil {
 		return c, z, e
 	}
+	if c.Type == "chat_message" {
+		c.Title = "Новое сообщение"
+		c.Body = "В чате встречи появилось новое сообщение."
+	}
 	return c, sha256.Sum256(b), nil
 }

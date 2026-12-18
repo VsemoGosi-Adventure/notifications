@@ -13,7 +13,7 @@ services:
       timeout: 2s
       retries: 20
   redpanda:
-    image: docker.redpanda.com/redpandadata/redpanda:v25.3.8
+    image: redpandadata/redpanda:v25.3.8
     command:
       - redpanda
       - start

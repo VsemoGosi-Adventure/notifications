@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"github.com/VsemoGosi-Adventure/notifications/internal/notification"
+	"github.com/VsemoGosi-Adventure/notifications/internal/push"
 	"github.com/google/uuid"
 	"net/http"
 	"net/http/httptest"
@@ -70,5 +71,60 @@ func TestRoutes(t *testing.T) {
 		if w.Code != v.status || !strings.Contains(w.Body.String(), v.contains) {
 			t.Errorf("%s %s: %d %s", v.method, v.path, w.Code, w.Body.String())
 		}
+	}
+}
+
+type testDevices struct {
+	gotUser, gotID uuid.UUID
+	gotPlatform    string
+	conflict       bool
+	revoked        bool
+}
+
+func (d *testDevices) Register(_ context.Context, u, i uuid.UUID, p, v string) error {
+	d.gotUser, d.gotID, d.gotPlatform = u, i, p
+	if d.conflict {
+		return push.TokenConflict
+	}
+	return nil
+}
+func (d *testDevices) Revoke(_ context.Context, u, i uuid.UUID) error {
+	d.gotUser, d.gotID, d.revoked = u, i, true
+	return nil
+}
+func TestDeviceRoutes(t *testing.T) {
+	u, id := uuid.New(), uuid.New()
+	f := fixture{owner: u}
+	d := new(testDevices)
+	a := API{Store: f, Hub: f, Devices: d}
+	m := a.Routes()
+	path := Base + "/devices/" + id.String()
+	body := `{"platform":"ios","expo_push_token":"ExpoPushToken[fake]"}`
+	request := func(method, path, user, data string, want int) string {
+		t.Helper()
+		r := httptest.NewRequest(method, path, strings.NewReader(data))
+		if user != "" {
+			r.Header.Set("X-User-ID", user)
+		}
+		w := httptest.NewRecorder()
+		m.ServeHTTP(w, r)
+		if w.Code != want {
+			t.Fatalf("%s wanted %d got %d: %s", method, want, w.Code, w.Body.String())
+		}
+		return w.Body.String()
+	}
+	request("PUT", path, "", body, 401)
+	request("PUT", path, u.String(), body+"{}", 400)
+	request("PUT", path, u.String(), body, 204)
+	if d.gotUser != u || d.gotID != id || d.gotPlatform != "ios" {
+		t.Fatal("handler did not scope registration to header/install UUID")
+	}
+	d.conflict = true
+	if b := request("PUT", path, u.String(), body, 409); !strings.Contains(b, "push_token_already_registered") || strings.Contains(b, "ExpoPushToken") {
+		t.Fatal("wrong public error")
+	}
+	request("DELETE", path, u.String(), "", 204)
+	if !d.revoked || d.gotUser != u || d.gotID != id {
+		t.Fatal("logout not scoped")
 	}
 }
