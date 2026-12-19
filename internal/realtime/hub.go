@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"net/url"
+	"strings"
 	"sync"
 	"time"
 
@@ -75,9 +77,17 @@ func (h *Hub) Close() {
 func (h *Hub) Serve(w http.ResponseWriter, r *http.Request, u uuid.UUID) {
 	check := func(r *http.Request) bool {
 		vals := r.Header.Values("Origin")
-		return len(vals) == 0 || len(vals) == 1 && h.origins[vals[0]]
+		if len(vals) == 0 {
+			return true
+		}
+		if len(vals) != 1 {
+			return false
+		}
+		origin, err := url.Parse(vals[0])
+		return h.origins[vals[0]] || (err == nil && (origin.Scheme == "https" || origin.Scheme == "http") &&
+			origin.User == nil && origin.Path == "" && origin.RawQuery == "" && origin.Fragment == "" && strings.EqualFold(origin.Host, r.Host))
 	}
-	upgrader := websocket.Upgrader{HandshakeTimeout: 5 * time.Second, CheckOrigin: check}
+	upgrader := websocket.Upgrader{HandshakeTimeout: 5 * time.Second, CheckOrigin: check, Subprotocols: []string{"adventure.v1"}}
 	conn, e := upgrader.Upgrade(w, r, nil)
 	if e != nil {
 		return
